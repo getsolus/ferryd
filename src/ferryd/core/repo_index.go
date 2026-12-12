@@ -428,35 +428,6 @@ func (r *Repository) Index(db libdb.Database, pool *Pool) error {
 		return errAbort
 	}
 
-	// Write our zstd index out
-	indexPathZst := filepath.Join(r.path, "eopkg-index.xml.new.zst")
-	indexPathZstFinal := filepath.Join(r.path, "eopkg-index.xml.zst")
-	mapping[indexPathZst] = indexPathZstFinal
-
-	if errAbort = zstdFile(indexPath, true); errAbort != nil {
-		return errAbort
-	}
-
-	// Write sha1sum for our zstd file
-	indexPathZstSha := filepath.Join(r.path, "eopkg-index.xml.zst.sha1sum.new")
-	indexPathZstShaFinal := filepath.Join(r.path, "eopkg-index.xml.zst.sha1sum")
-	mapping[indexPathZstSha] = indexPathZstShaFinal
-
-	// Zst sha1
-	if errAbort = WriteSha1sum(indexPathZst, indexPathZstSha); errAbort != nil {
-		return errAbort
-	}
-
-	// Write sha256sum for our zstd file
-	indexPathZstSha256 := filepath.Join(r.path, "eopkg-index.xml.zst.sha256sum.new")
-	indexPathZstSha256Final := filepath.Join(r.path, "eopkg-index.xml.zst.sha256sum")
-	mapping[indexPathZstSha256] = indexPathZstSha256Final
-
-	// Zst sha256
-	if errAbort = WriteSha256sum(indexPathZst, indexPathZstSha256); errAbort != nil {
-		return errAbort
-	}
-
 	for k, v := range mapping {
 		if errAbort = os.Rename(k, v); errAbort != nil {
 			return errAbort
