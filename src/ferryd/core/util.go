@@ -24,7 +24,6 @@ import (
 	"io"
 	"io/ioutil"
 	"os"
-	"os/exec"
 	"path/filepath"
 
 	"github.com/getsolus/libeopkg/archive"
@@ -184,20 +183,4 @@ func ComputeDeltaName(oldPkg, newPkg *archive.Package) string {
 		newPkg.GetRelease(),
 		newPkg.DistributionRelease,
 		newPkg.Architecture)
-}
-
-// zstdFile compresses the input file in place and leaves a .zst suffixed file.
-func zstdFile(inputPath string, keepOriginal bool) error {
-	cmd := []string{
-		"zstd",
-		"-3",
-		"-T8",
-		inputPath,
-	}
-	if keepOriginal {
-		cmd = append(cmd, "-k")
-	}
-	c := exec.Command(cmd[0], cmd[1:]...)
-	c.Stderr = os.Stderr
-	return c.Run()
 }
