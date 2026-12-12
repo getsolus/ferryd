@@ -24,7 +24,7 @@ import (
 	log "github.com/sirupsen/logrus"
 
 	"github.com/getsolus/ferryd/src/libdb"
-	"github.com/getsolus/ferryd/src/libeopkg"
+	"github.com/getsolus/libeopkg/archive"
 )
 
 const (
@@ -66,11 +66,11 @@ type DeltaSkipEntry struct {
 // disk. When adding a pool item to a repository, the ref count is increased,
 // and the file is then hard-linked into place, saving on disk storage.
 type PoolEntry struct {
-	SchemaVersion string                // Version used when this pool entry was created
-	Name          string                // Name&ID of the pool entry
-	RefCount      uint64                // How many instances of this file exist right now
-	Meta          *libeopkg.MetaPackage // The eopkg metadata
-	Delta         *DeltaInformation     // May actually be nil if not a delta
+	SchemaVersion string            // Version used when this pool entry was created
+	Name          string            // Name&ID of the pool entry
+	RefCount      uint64            // How many instances of this file exist right now
+	Meta          *archive.Package  // The eopkg metadata
+	Delta         *DeltaInformation // May actually be nil if not a delta
 }
 
 // A Pool is used to manage and deduplicate resources between multiple resources,
@@ -140,7 +140,7 @@ func (p *Pool) putSkipEntry(db libdb.Database, entry *DeltaSkipEntry) error {
 }
 
 // GetMetaPoolPath will return the internal path for a given meta package
-func (p *Pool) GetMetaPoolPath(id string, meta *libeopkg.MetaPackage) string {
+func (p *Pool) GetMetaPoolPath(id string, meta *archive.Package) string {
 	pkgDir := filepath.Join(p.poolDir, meta.GetPathComponent())
 	pkgTarget := filepath.Join(pkgDir, id)
 	return pkgTarget
@@ -148,8 +148,8 @@ func (p *Pool) GetMetaPoolPath(id string, meta *libeopkg.MetaPackage) string {
 
 // GetPackagePoolPath Convenience function to grab the target for the given package
 // within the current pool
-func (p *Pool) GetPackagePoolPath(pkg *libeopkg.Package) string {
-	return p.GetMetaPoolPath(pkg.ID, &pkg.Meta.Package)
+func (p *Pool) GetPackagePoolPath(pkg *archive.Archive) string {
+	return p.GetMetaPoolPath(pkg.ID, pkg.Meta.Package)
 }
 
 // AddDelta will add a delta package to the pool if doesn't exist, otherwise
@@ -158,7 +158,7 @@ func (p *Pool) GetPackagePoolPath(pkg *libeopkg.Package) string {
 // This is a very loose wrapper around AddPackage, but will add some delta
 // information too. Note that a delta package is still a package in its own
 // right, its just installed and handled differently (lacking files, etc.)
-func (p *Pool) AddDelta(db libdb.Database, pkg *libeopkg.Package, mapping *DeltaInformation, copyDisk bool) (*PoolEntry, error) {
+func (p *Pool) AddDelta(db libdb.Database, pkg *archive.Archive, mapping *DeltaInformation, copyDisk bool) (*PoolEntry, error) {
 	// Check if this is just a simple case of bumping the refcount
 	if entry, err := p.GetEntry(db, pkg.ID); err == nil {
 		entry.RefCount++
@@ -184,7 +184,7 @@ func (p *Pool) AddDelta(db libdb.Database, pkg *libeopkg.Package, mapping *Delta
 
 // addPackageInternal used by both AddDelta and AddPackage for the main bulk of
 // the work
-func (p *Pool) addPackageInternal(db libdb.Database, pkg *libeopkg.Package, copyDisk bool, delta *DeltaInformation) (*PoolEntry, error) {
+func (p *Pool) addPackageInternal(db libdb.Database, pkg *archive.Archive, copyDisk bool, delta *DeltaInformation) (*PoolEntry, error) {
 	// Check if this is just a simple case of bumping the refcount
 	if entry, err := p.GetEntry(db, pkg.ID); err == nil {
 		entry.RefCount++
@@ -221,7 +221,7 @@ func (p *Pool) addPackageInternal(db libdb.Database, pkg *libeopkg.Package, copy
 		SchemaVersion: PoolSchemaVersion,
 		Name:          pkg.ID,
 		RefCount:      1,
-		Meta:          &pkg.Meta.Package,
+		Meta:          pkg.Meta.Package,
 		Delta:         delta, // Might be nil, thats OK
 	}
 
@@ -238,7 +238,7 @@ func (p *Pool) addPackageInternal(db libdb.Database, pkg *libeopkg.Package, copy
 // AddPackage will determine where the new eopkg goes, and whether we need
 // to actually push it on disk, or simply bump the ref count. Any file
 // passed to us is believed to be under our ownership now.
-func (p *Pool) AddPackage(db libdb.Database, pkg *libeopkg.Package, copy bool) (*PoolEntry, error) {
+func (p *Pool) AddPackage(db libdb.Database, pkg *archive.Archive, copy bool) (*PoolEntry, error) {
 	return p.addPackageInternal(db, pkg, copy, nil)
 }
 

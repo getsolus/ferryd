@@ -27,7 +27,9 @@ import (
 	log "github.com/sirupsen/logrus"
 
 	"github.com/getsolus/ferryd/src/libdb"
-	"github.com/getsolus/ferryd/src/libeopkg"
+	"github.com/getsolus/libeopkg/archive"
+	"github.com/getsolus/libeopkg/index"
+	"github.com/getsolus/libeopkg/shared"
 )
 
 // initDistribution will look for the distribution.xml file which will define
@@ -42,7 +44,7 @@ func (r *Repository) initDistribution() error {
 		}).Warning("No distribution.xml defined")
 		return nil
 	}
-	dist, err := libeopkg.NewDistribution(dpath)
+	dist, err := index.NewDistribution(dpath)
 	if err != nil {
 		return err
 	}
@@ -71,7 +73,7 @@ func (r *Repository) emitComponents(encoder *xml.Encoder) error {
 		}).Warning("No components.xml defined")
 		return nil
 	}
-	comp, err := libeopkg.NewComponents(dpath)
+	comp, err := index.NewComponents(dpath)
 	if err != nil {
 		return err
 	}
@@ -102,7 +104,7 @@ func (r *Repository) emitGroups(encoder *xml.Encoder) error {
 		}).Warning("No groups.xml defined")
 		return nil
 	}
-	grp, err := libeopkg.NewGroups(dpath)
+	grp, err := index.NewGroups(dpath)
 	if err != nil {
 		return err
 	}
@@ -122,16 +124,55 @@ func (r *Repository) emitGroups(encoder *xml.Encoder) error {
 	return nil
 }
 
+// indexPackageFromArchive converts the stored package metadata into the
+// representation used when emitting the repository index.
+func indexPackageFromArchive(pkg *archive.Package) *index.Package {
+	indexPkg := &index.Package{
+		Name:                pkg.Name,
+		Summary:             pkg.Summary,
+		Description:         pkg.Description,
+		IsA:                 pkg.IsA,
+		PartOf:              pkg.PartOf,
+		Licenses:            pkg.License,
+		Replaces:            pkg.Replaces,
+		Conflicts:           pkg.Conflicts,
+		History:             pkg.History,
+		BuildHost:           pkg.BuildHost,
+		Distribution:        pkg.Distribution,
+		DistributionRelease: pkg.DistributionRelease,
+		Architecture:        pkg.Architecture,
+		InstalledSize:       pkg.InstalledSize,
+		PackageSize:         pkg.PackageSize,
+		PackageHash:         pkg.PackageHash,
+		PackageURI:          pkg.PackageURI,
+		PackageFormat:       pkg.PackageFormat,
+		Source:              pkg.Source,
+	}
+
+	if pkg.RuntimeDependencies != nil {
+		indexPkg.RuntimeDependencies = *pkg.RuntimeDependencies
+	}
+
+	// The index type uses a pointer so an empty Provides element is omitted,
+	// matching the historical output.
+	if len(pkg.Provides.COMAR) > 0 || len(pkg.Provides.PkgConfig) > 0 || len(pkg.Provides.PkgConfig32) > 0 {
+		provides := pkg.Provides
+		indexPkg.Provides = &provides
+	}
+
+	return indexPkg
+}
+
 // pushDeltaPackages will insert all applicable (usable) delta packages from
 // our repository into the emitted index
-func (r *Repository) pushDeltaPackages(db libdb.Database, pool *Pool, entry *PoolEntry) error {
+func (r *Repository) pushDeltaPackages(db libdb.Database, pool *Pool, entry *PoolEntry, indexPkg *index.Package) error {
 	// Get our local entry
 	repoEntry, err := r.GetEntry(db, entry.Meta.Name)
 	if err != nil {
 		return err
 	}
 
-	var deltas []libeopkg.Delta
+	var deltas []index.Delta
 
 	// Find all delta IDs
 	for _, id := range repoEntry.Deltas {
@@ -149,7 +190,7 @@ func (r *Repository) pushDeltaPackages(db libdb.Database, pool *Pool, entry *Poo
 		}
 
 		// Insert delta and clone the pool entry meta for it
-		deltas = append(deltas, libeopkg.Delta{
+		deltas = append(deltas, index.Delta{
 			ReleaseFrom: poolEnt.Delta.FromRelease,
 			PackageURI:  poolEnt.Meta.PackageURI,
 			PackageSize: poolEnt.Meta.PackageSize,
@@ -158,8 +199,8 @@ func (r *Repository) pushDeltaPackages(db libdb.Database, pool *Pool, entry *Poo
 	}
 
 	// Deltas implicitly sorted by sort.Strings on their IDs
-	if deltas != nil && len(deltas) > 0 {
-		entry.Meta.DeltaPackages = &deltas
+	if len(deltas) > 0 {
+		indexPkg.DeltaPackages = &deltas
 	}
 
 	return nil
@@ -205,17 +246,19 @@ func (r *Repository) emitIndexPackage(db libdb.Database, pool *Pool, pkg string,
 		}
 	}
 
+	indexPkg := indexPackageFromArchive(entry.Meta)
+
 	// Shove in the delta packages now
-	if err := r.pushDeltaPackages(db, pool, entry); err != nil {
+	if err := r.pushDeltaPackages(db, pool, entry, indexPkg); err != nil {
 		return err
 	}
 
-	return encoder.EncodeElement(entry.Meta, elem)
+	return encoder.EncodeElement(indexPkg, elem)
 }
 
-// emitIndex does the heavy lifting of writing to the given file descriptor,
-// i.e. serialising the DB repo out to the index file
-func (r *Repository) emitIndex(db libdb.Database, pool *Pool, file *os.File) error {
+// collectPackageIDs returns the sorted IDs of the published packages which
+// should be emitted in the index, skipping any obsolete packages.
+func (r *Repository) collectPackageIDs(db libdb.Database) ([]string, error) {
 	var pkgIds []string
 	rootBucket := db.Bucket([]byte(DatabaseBucketRepo)).Bucket([]byte(r.ID)).Bucket([]byte(DatabaseBucketPackage))
 
@@ -232,13 +275,22 @@ func (r *Repository) emitIndex(db libdb.Database, pool *Pool, file *os.File) err
 		pkgIds = append(pkgIds, entry.Published)
 		return nil
 	})
-
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// Ensure we'll emit in a sane order
 	sort.Strings(pkgIds)
+	return pkgIds, nil
+}
+
+// emitIndex does the heavy lifting of writing to the given file descriptor,
+// i.e. serialising the DB repo out to the index file
+func (r *Repository) emitIndex(db libdb.Database, pool *Pool, file *os.File) error {
+	pkgIds, err := r.collectPackageIDs(db)
+	if err != nil {
+		return err
+	}
 
 	encoder := xml.NewEncoder(NewEscapedWriter(file))
 	encoder.Indent("    ", "    ")
@@ -352,7 +404,7 @@ func (r *Repository) Index(db libdb.Database, pool *Pool) error {
 	indexPathXzFinal := filepath.Join(r.path, "eopkg-index.xml.xz")
 	mapping[indexPathXz] = indexPathXzFinal
 
-	if errAbort = libeopkg.XzFile(indexPath, true); errAbort != nil {
+	if errAbort = shared.XzFile(indexPath, true); errAbort != nil {
 		return errAbort
 	}
 
@@ -381,11 +433,11 @@ func (r *Repository) Index(db libdb.Database, pool *Pool) error {
 	indexPathZstFinal := filepath.Join(r.path, "eopkg-index.xml.zst")
 	mapping[indexPathZst] = indexPathZstFinal
 
-	if errAbort = libeopkg.ZstdFile(indexPath, true); errAbort != nil {
+	if errAbort = zstdFile(indexPath, true); errAbort != nil {
 		return errAbort
 	}
 
-	// Write sha1sum for our xz file
+	// Write sha1sum for our zstd file
 	indexPathZstSha := filepath.Join(r.path, "eopkg-index.xml.zst.sha1sum.new")
 	indexPathZstShaFinal := filepath.Join(r.path, "eopkg-index.xml.zst.sha1sum")
 	mapping[indexPathZstSha] = indexPathZstShaFinal
@@ -395,7 +447,7 @@ func (r *Repository) Index(db libdb.Database, pool *Pool) error {
 		return errAbort
 	}
 
-	// Write sha1sum for our xz file
+	// Write sha256sum for our zstd file
 	indexPathZstSha256 := filepath.Join(r.path, "eopkg-index.xml.zst.sha256sum.new")
 	indexPathZstSha256Final := filepath.Join(r.path, "eopkg-index.xml.zst.sha256sum")
 	mapping[indexPathZstSha256] = indexPathZstSha256Final

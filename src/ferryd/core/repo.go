@@ -29,7 +29,8 @@ import (
 	log "github.com/sirupsen/logrus"
 
 	"github.com/getsolus/ferryd/src/libdb"
-	"github.com/getsolus/ferryd/src/libeopkg"
+	"github.com/getsolus/libeopkg/archive"
+	"github.com/getsolus/libeopkg/index"
 )
 
 const (
@@ -71,12 +72,12 @@ type RepositoryManager struct {
 // A Repository is a simplistic representation of an exported repository
 // within ferryd
 type Repository struct {
-	ID             string                 // Name of this repository (unique)
-	path           string                 // Where this is on disk
-	assetPath      string                 // Where our assets are stored on disk
-	deltaPath      string                 // Where we'll produce deltas
-	deltaStagePath string                 // Where we'll stage final deltas
-	dist           *libeopkg.Distribution // Distribution
+	ID             string              // Name of this repository (unique)
+	path           string              // Where this is on disk
+	assetPath      string              // Where our assets are stored on disk
+	deltaPath      string              // Where we'll produce deltas
+	deltaStagePath string              // Where we'll stage final deltas
+	dist           *index.Distribution // Distribution
 
 	insertMut *sync.Mutex // Prevent parallel inserts
 	indexMut  *sync.Mutex // Indexing requires a special, separate lock
@@ -396,7 +397,7 @@ func (r *Repository) RefDelta(db libdb.Database, pool *Pool, deltaID string) err
 
 // AddDelta will first open and read the .delta.eopkg, before passing it back off to AddLocalDelta
 func (r *Repository) AddDelta(db libdb.Database, pool *Pool, filename string, mapping *DeltaInformation) error {
-	pkg, err := libeopkg.Open(filename)
+	pkg, err := archive.Open(filename)
 	if err != nil {
 		return err
 	}
@@ -412,7 +413,7 @@ func (r *Repository) AddDelta(db libdb.Database, pool *Pool, filename string, ma
 // AddLocalDelta will attempt to add the delta to this repository, if possible
 // All ref'd deltas are retained, but not necessarily emitted unless they're
 // valid for the from-to relationship.
-func (r *Repository) AddLocalDelta(db libdb.Database, pool *Pool, pkg *libeopkg.Package, mapping *DeltaInformation) error {
+func (r *Repository) AddLocalDelta(db libdb.Database, pool *Pool, pkg *archive.Archive, mapping *DeltaInformation) error {
 	r.insertMut.Lock()
 	defer r.insertMut.Unlock()
 
@@ -638,7 +639,7 @@ func (r *Repository) RefPackage(db libdb.Database, pool *Pool, pkgID string) err
 
 // buildSaneEntry will either return a plain entry if none exists already, otherwise it will
 // take an existing entry and correctly set up the available/published fields
-func (r *Repository) buildSaneEntry(db libdb.Database, pool *Pool, newPkg *libeopkg.MetaPackage, newID string) *RepoEntry {
+func (r *Repository) buildSaneEntry(db libdb.Database, pool *Pool, newPkg *archive.Package, newID string) *RepoEntry {
 	// Fallback in case one actually doesn't exist yet
 	repoEntry := &RepoEntry{
 		SchemaVersion: RepoSchemaVersion,
@@ -689,7 +690,7 @@ func (r *Repository) buildSaneEntry(db libdb.Database, pool *Pool, newPkg *libeo
 }
 
 // AddLocalPackage will do the real work of adding an open & loaded eopkg to the repository
-func (r *Repository) AddLocalPackage(db libdb.Database, pool *Pool, pkg *libeopkg.Package) error {
+func (r *Repository) AddLocalPackage(db libdb.Database, pool *Pool, pkg *archive.Archive) error {
 	r.insertMut.Lock()
 	defer r.insertMut.Unlock()
 
@@ -701,7 +702,7 @@ func (r *Repository) AddLocalPackage(db libdb.Database, pool *Pool, pkg *libeopk
 	pkgTarget := filepath.Join(pkgDir, pkg.ID)
 
 	// Already have a package, so let's copy the existing bits over
-	repoEntry := r.buildSaneEntry(db, pool, &pkg.Meta.Package, pkg.ID)
+	repoEntry := r.buildSaneEntry(db, pool, pkg.Meta.Package, pkg.ID)
 
 	// nil == already included
 	if repoEntry == nil {
@@ -730,7 +731,7 @@ func (r *Repository) AddLocalPackage(db libdb.Database, pool *Pool, pkg *libeopk
 // AddPackage will attempt to load the local package and then add it to the
 // repository via AddLocalPackage
 func (r *Repository) AddPackage(db libdb.Database, pool *Pool, filename string, anal bool) error {
-	pkg, err := libeopkg.Open(filename)
+	pkg, err := archive.Open(filename)
 	if err != nil {
 		return err
 	}
@@ -797,8 +798,8 @@ func (r *Repository) GetPackageNames(db libdb.Database) ([]string, error) {
 }
 
 // GetPackages will return all package objects for a given name
-func (r *Repository) GetPackages(db libdb.Database, pool *Pool, pkgName string) ([]*libeopkg.MetaPackage, error) {
-	var pkgs []*libeopkg.MetaPackage
+func (r *Repository) GetPackages(db libdb.Database, pool *Pool, pkgName string) ([]*archive.Package, error) {
+	var pkgs []*archive.Package
 
 	entry, err := r.GetEntry(db, pkgName)
 	if err != nil || entry == nil {
@@ -827,15 +828,15 @@ func (r *Repository) GetPackages(db libdb.Database, pool *Pool, pkgName string) 
 // staging area if it successfully produces a delta. This does not mark a delta
 // attempt as "pointless", nor does it actually *include* the delta package
 // within the repository.
-func (r *Repository) CreateDelta(db libdb.Database, oldPkg, newPkg *libeopkg.MetaPackage) (string, error) {
+func (r *Repository) CreateDelta(db libdb.Database, oldPkg, newPkg *archive.Package) (string, error) {
 	if err := r.checkWrite(); err != nil {
 		return "", err
 	}
 
-	if !libeopkg.IsDeltaPossible(oldPkg, newPkg) {
-		return "", libeopkg.ErrMismatchedDelta
+	if !oldPkg.IsDeltaPossible(newPkg) {
+		return "", archive.ErrMismatchedDelta
 	}
-	fileName := libeopkg.ComputeDeltaName(oldPkg, newPkg)
+	fileName := ComputeDeltaName(oldPkg, newPkg)
 	fullPath := filepath.Join(r.deltaStagePath, fileName)
 
 	// This guy exists, no point in trying to rebuild it
@@ -1289,7 +1290,7 @@ func (r *Repository) TrimPackages(db libdb.Database, pool *Pool, maxKeep int) er
 			return nil
 		}
 
-		var candidates []*libeopkg.MetaPackage
+		var candidates []*archive.Package
 
 		for _, id := range entry.Available {
 			poolEntry, err := pool.GetEntry(db, id)
@@ -1299,7 +1300,7 @@ func (r *Repository) TrimPackages(db libdb.Database, pool *Pool, maxKeep int) er
 			candidates = append(candidates, poolEntry.Meta)
 		}
 
-		sort.Sort(sort.Reverse(libeopkg.PackageSet(candidates)))
+		sort.Sort(sort.Reverse(archive.PackageSet(candidates)))
 
 		for i := maxKeep; i < len(candidates); i++ {
 			id := candidates[i].GetID()

@@ -24,7 +24,7 @@ import (
 	log "github.com/sirupsen/logrus"
 
 	"github.com/getsolus/ferryd/src/ferryd/core"
-	"github.com/getsolus/ferryd/src/libeopkg"
+	"github.com/getsolus/libeopkg/archive"
 )
 
 // DeltaJobHandler is responsible for indexing repositories and should only
@@ -86,7 +86,7 @@ func (j *DeltaJobHandler) executeInternal(manager *core.Manager) error {
 		return nil
 	}
 
-	sort.Sort(libeopkg.PackageSet(pkgs))
+	sort.Sort(archive.PackageSet(pkgs))
 	tip := pkgs[len(pkgs)-1]
 
 	// Process all potential deltas
@@ -98,7 +98,7 @@ func (j *DeltaJobHandler) executeInternal(manager *core.Manager) error {
 			"repo": j.repoID,
 		}
 
-		deltaID := libeopkg.ComputeDeltaName(old, tip)
+		deltaID := core.ComputeDeltaName(old, tip)
 
 		// Don't need to report that it failed, we know this from history
 		if manager.GetDeltaFailed(deltaID) {
@@ -138,7 +138,7 @@ func (j *DeltaJobHandler) executeInternal(manager *core.Manager) error {
 		deltaPath, err := manager.CreateDelta(j.repoID, old, tip)
 		if err != nil {
 			fields["error"] = err
-			if err == libeopkg.ErrDeltaPointless {
+			if err == archive.ErrDeltaPointless {
 				// Non-fatal, ask the manager to record this delta as a no-go
 				log.WithFields(fields).Info("Delta not possible, marked permanently")
 				if err := manager.MarkDeltaFailed(deltaID, mapping); err != nil {
@@ -147,7 +147,7 @@ func (j *DeltaJobHandler) executeInternal(manager *core.Manager) error {
 					return err
 				}
 				continue
-			} else if err == libeopkg.ErrMismatchedDelta {
+			} else if err == archive.ErrMismatchedDelta {
 				log.WithFields(fields).Error("Package delta candidates do not match")
 				continue
 			} else {

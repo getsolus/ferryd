@@ -20,12 +20,14 @@ import (
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"io/ioutil"
 	"os"
+	"os/exec"
 	"path/filepath"
 
-	"github.com/getsolus/ferryd/src/libeopkg"
+	"github.com/getsolus/libeopkg/archive"
 )
 
 // CopyFile will copy the file and permissions to the new target
@@ -157,12 +159,12 @@ func PathExists(path string) bool {
 // ProduceDelta will attempt to batch the delta production between the
 // two listed file paths and then copy it into the final targetPath
 func ProduceDelta(tmpDir, oldPackage, newPackage, targetPath string) error {
-	del, err := libeopkg.NewDeltaProducer(tmpDir, oldPackage, newPackage)
+	del, err := archive.NewDeltaProducer(tmpDir, oldPackage, newPackage)
 	if err != nil {
 		return err
 	}
 	defer del.Close()
-	path, err := del.Commit()
+	path, err := del.Create()
 	if err != nil {
 		return err
 	}
@@ -171,4 +173,31 @@ func ProduceDelta(tmpDir, oldPackage, newPackage, targetPath string) error {
 	defer os.Remove(path)
 
 	return LinkOrCopyFile(path, targetPath, false)
+}
+
+// ComputeDeltaName returns the filename for a delta package between oldPkg and
+// newPkg.
+func ComputeDeltaName(oldPkg, newPkg *archive.Package) string {
+	return fmt.Sprintf("%s-%d-%d-%s-%s.delta.eopkg",
+		newPkg.Name,
+		oldPkg.GetRelease(),
+		newPkg.GetRelease(),
+		newPkg.DistributionRelease,
+		newPkg.Architecture)
+}
+
+// zstdFile compresses the input file in place and leaves a .zst suffixed file.
+func zstdFile(inputPath string, keepOriginal bool) error {
+	cmd := []string{
+		"zstd",
+		"-3",
+		"-T8",
+		inputPath,
+	}
+	if keepOriginal {
+		cmd = append(cmd, "-k")
+	}
+	c := exec.Command(cmd[0], cmd[1:]...)
+	c.Stderr = os.Stderr
+	return c.Run()
 }
