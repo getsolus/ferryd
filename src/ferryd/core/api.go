@@ -19,7 +19,7 @@ package core
 import (
 	"path/filepath"
 
-	"github.com/getsolus/ferryd/src/libeopkg"
+	"github.com/getsolus/libeopkg/archive"
 )
 
 // This file provides the public API functions which are used by ferryd
@@ -217,7 +217,7 @@ func (m *Manager) GetPackageNames(repoID string) ([]string, error) {
 
 // GetPackages will return a set of packages for the package name within the
 // specified repository
-func (m *Manager) GetPackages(repoID, pkgName string) ([]*libeopkg.MetaPackage, error) {
+func (m *Manager) GetPackages(repoID, pkgName string) ([]*archive.Package, error) {
 	repo, err := m.GetRepo(repoID)
 	if err != nil {
 		return nil, err
@@ -227,7 +227,7 @@ func (m *Manager) GetPackages(repoID, pkgName string) ([]*libeopkg.MetaPackage, 
 }
 
 // CreateDelta will attempt to create a new delta package between the old and new IDs
-func (m *Manager) CreateDelta(repoID string, oldPkg, newPkg *libeopkg.MetaPackage) (string, error) {
+func (m *Manager) CreateDelta(repoID string, oldPkg, newPkg *archive.Package) (string, error) {
 	repo, err := m.GetRepo(repoID)
 	if err != nil {
 		return "", err
@@ -279,7 +279,7 @@ func (m *Manager) GetDeltaFailed(deltaID string) bool {
 }
 
 // GetPoolEntry will return the metadata for a pool entry with the given pkg ID
-func (m *Manager) GetPoolEntry(pkgID string) (*libeopkg.MetaPackage, error) {
+func (m *Manager) GetPoolEntry(pkgID string) (*archive.Package, error) {
 	entry, err := m.pool.GetEntry(m.db, filepath.Base(pkgID))
 	if err != nil {
 		return nil, err
