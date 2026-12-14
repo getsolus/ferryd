@@ -159,9 +159,13 @@ func (c *Client) DeltaRepo(id string) error {
 	return c.getBasicResponse(uri, &Response{})
 }
 
-// IndexRepo will attempt to index a repository in the daemon
-func (c *Client) IndexRepo(id string) error {
+// IndexRepo will attempt to index a repository in the daemon. When files is
+// true the daemon will also generate the supplemental files index.
+func (c *Client) IndexRepo(id string, files bool) error {
 	uri := c.formURI("/api/v1/index/repo/" + id)
+	if files {
+		uri += "?files=true"
+	}
 	return c.getBasicResponse(uri, &Response{})
 }
 
