@@ -6,7 +6,7 @@ require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/cloudflare/cloudflare-go/v7 v7.16.0
 	github.com/coreos/go-systemd/v22 v22.8.0
-	github.com/getsolus/libeopkg v0.1.1-0.20261211235207-e0f7f287100c
+	github.com/getsolus/libeopkg v0.1.1-0.20261214212237-eed87f77d9cf
 	github.com/julienschmidt/httprouter v1.3.0
 	github.com/olekukonko/tablewriter v1.1.5
 	github.com/radu-munteanu/fsnotify v1.2020.0

@@ -20,8 +20,8 @@ github.com/fsnotify/fsnotify v1.4.9/go.mod h1:znqG4EE+3YCdAaPaxE2ZRY/06pZUdp0tY4
 github.com/fsnotify/fsnotify v1.6.0/go.mod h1:sl3t1tCWJFWoRz9R8WJCbQihKKwmorjAbSClcnxKAGw=
 github.com/fsnotify/fsnotify v1.7.0 h1:8JEhPFa5W2WU7YfeZzPNqzMP6Lwt7L2715Ggo0nosvA=
 github.com/fsnotify/fsnotify v1.7.0/go.mod h1:40Bi/Hjc2AVfZrqy+aj+yEI+/bRxZnMJyTJwOpGvigM=
-github.com/getsolus/libeopkg v0.1.1-0.20261211235207-e0f7f287100c h1:FAFiWZKmo4sF7Cvahj4jwLVPVsrhPsP9e5lJiygtTrc=
-github.com/getsolus/libeopkg v0.1.1-0.20261211235207-e0f7f287100c/go.mod h1:3bcRCLrRzgeb1bgshVyS5e3Z1uNX7Gi10eqkiioqXgs=
+github.com/getsolus/libeopkg v0.1.1-0.20261214212237-eed87f77d9cf h1:8VW4mkgwR1l+APXHQPdJ5vyycHC3C33nuSmzwNmuQBs=
+github.com/getsolus/libeopkg v0.1.1-0.20261214212237-eed87f77d9cf/go.mod h1:3bcRCLrRzgeb1bgshVyS5e3Z1uNX7Gi10eqkiioqXgs=
 github.com/go-task/slim-sprig v0.0.0-20210107165309-348f09dbbbc0/go.mod h1:fyg7847qk6SyHyPtNmDHnmrv/HOrqktSC+C9fM+CJOE=
 github.com/golang/protobuf v1.2.0/go.mod h1:6lQm79b+lXiMfvg/cZm0SGofjICqVBUtrP5yJMmIC1U=
 github.com/golang/protobuf v1.4.0-rc.1/go.mod h1:ceaxUfeHdC40wWswd/P6IGgMaK3YpKi5j83Wpe3EHw8=
