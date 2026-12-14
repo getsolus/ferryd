@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	log "github.com/sirupsen/logrus"
@@ -303,9 +304,161 @@ func (r *Repository) emitIndex(db libdb.Database, pool *Pool, file *os.File) err
 	return encoder.Flush()
 }
 
+// emitFilesIndex writes the optional supplemental index of files provided by
+// each published package.
+func (r *Repository) emitFilesIndex(db libdb.Database, pool *Pool, file *os.File) error {
+	pkgIds, err := r.collectPackageIDs(db)
+	if err != nil {
+		return err
+	}
+
+	type pkgRef struct {
+		id      string
+		name    string
+		version string
+		release string
+		meta    *archive.Package
+	}
+
+	// Gather only the metadata first so the package list can be sorted without
+	// holding every package's file list in memory at once.
+	refs := make([]pkgRef, 0, len(pkgIds))
+	for _, pkgID := range pkgIds {
+		entry, err := pool.GetEntry(db, pkgID)
+		if err != nil {
+			return err
+		}
+
+		// Match the main index's handling of -dbginfo packages
+		nom := entry.Meta.Name
+		if strings.HasSuffix(nom, "-dbginfo") {
+			nom = nom[0 : len(nom)-8]
+		}
+		if r.dist != nil && r.dist.IsObsolete(nom) {
+			continue
+		}
+
+		refs = append(refs, pkgRef{
+			id:      pkgID,
+			name:    entry.Meta.Name,
+			version: entry.Meta.GetVersion(),
+			release: strconv.Itoa(entry.Meta.GetRelease()),
+			meta:    entry.Meta,
+		})
+	}
+
+	sort.Slice(refs, func(i, j int) bool {
+		a, b := refs[i], refs[j]
+		if a.name != b.name {
+			return a.name < b.name
+		}
+		if a.version != b.version {
+			return a.version < b.version
+		}
+		return a.release < b.release
+	})
+
+	encoder := xml.NewEncoder(NewEscapedWriter(file))
+	encoder.Indent("    ", "    ")
+	if err := encoder.EncodeToken(xml.StartElement{Name: xml.Name{Local: "PISI"}}); err != nil {
+		return err
+	}
+	if err := encoder.EncodeToken(xml.StartElement{Name: xml.Name{Local: "Packages"}}); err != nil {
+		return err
+	}
+
+	for _, ref := range refs {
+		pkgPath := pool.GetMetaPoolPath(ref.id, ref.meta)
+		pkgArchive, err := archive.Open(pkgPath)
+		if err != nil {
+			return fmt.Errorf("open '%s' for files index: %w", ref.id, err)
+		}
+		if err = pkgArchive.ReadFiles(); err != nil {
+			pkgArchive.Close()
+			return fmt.Errorf("read files for '%s': %w", ref.id, err)
+		}
+
+		files := make([]string, 0, len(pkgArchive.Files.File))
+		for _, f := range pkgArchive.Files.File {
+			files = append(files, f.Path)
+		}
+		pkgArchive.Close()
+		sort.Strings(files)
+
+		entry := index.PackageFileList{
+			Name:    ref.name,
+			Version: ref.version,
+			Release: ref.release,
+			Files:   files,
+		}
+		if err := encoder.EncodeElement(entry, xml.StartElement{Name: xml.Name{Local: "Package"}}); err != nil {
+			return err
+		}
+	}
+
+	if err := encoder.EncodeToken(xml.EndElement{Name: xml.Name{Local: "Packages"}}); err != nil {
+		return err
+	}
+	if err := encoder.EncodeToken(xml.EndElement{Name: xml.Name{Local: "PISI"}}); err != nil {
+		return err
+	}
+	return encoder.Flush()
+}
+
+// writeFilesIndex emits the files index and its checksum and compressed
+// artifacts, recording the temporary paths and their final names in mapping.
+func (r *Repository) writeFilesIndex(db libdb.Database, pool *Pool, mapping map[string]string) error {
+	indexPath := filepath.Join(r.path, "eopkg-files.xml.new")
+	indexPathFinal := filepath.Join(r.path, "eopkg-files.xml")
+	mapping[indexPath] = indexPathFinal
+
+	f, err := os.Create(indexPath)
+	if err != nil {
+		return err
+	}
+	err = r.emitFilesIndex(db, pool, f)
+	f.Close()
+	if err != nil {
+		return err
+	}
+
+	indexPathSha := filepath.Join(r.path, "eopkg-files.xml.sha1sum.new")
+	indexPathShaFinal := filepath.Join(r.path, "eopkg-files.xml.sha1sum")
+	mapping[indexPathSha] = indexPathShaFinal
+	if err := WriteSha1sum(indexPath, indexPathSha); err != nil {
+		return err
+	}
+
+	indexPathSha256 := filepath.Join(r.path, "eopkg-files.xml.sha256sum.new")
+	indexPathSha256Final := filepath.Join(r.path, "eopkg-files.xml.sha256sum")
+	mapping[indexPathSha256] = indexPathSha256Final
+	if err := WriteSha256sum(indexPath, indexPathSha256); err != nil {
+		return err
+	}
+
+	indexPathXz := filepath.Join(r.path, "eopkg-files.xml.new.xz")
+	indexPathXzFinal := filepath.Join(r.path, "eopkg-files.xml.xz")
+	mapping[indexPathXz] = indexPathXzFinal
+	if err := shared.XzFile(indexPath, true); err != nil {
+		return err
+	}
+
+	indexPathXzSha := filepath.Join(r.path, "eopkg-files.xml.xz.sha1sum.new")
+	indexPathXzShaFinal := filepath.Join(r.path, "eopkg-files.xml.xz.sha1sum")
+	mapping[indexPathXzSha] = indexPathXzShaFinal
+	if err := WriteSha1sum(indexPathXz, indexPathXzSha); err != nil {
+		return err
+	}
+
+	indexPathXzSha256 := filepath.Join(r.path, "eopkg-files.xml.xz.sha256sum.new")
+	indexPathXzSha256Final := filepath.Join(r.path, "eopkg-files.xml.xz.sha256sum")
+	mapping[indexPathXzSha256] = indexPathXzSha256Final
+	return WriteSha256sum(indexPathXz, indexPathXzSha256)
+}
+
 // Index will attempt to write the eopkg index out to disk
 // This only requires a read-only database view
-func (r *Repository) Index(db libdb.Database, pool *Pool) error {
+func (r *Repository) Index(db libdb.Database, pool *Pool, files bool) error {
 	r.indexMut.Lock()
 	defer r.indexMut.Unlock()
 	var errAbort error
@@ -396,6 +549,13 @@ func (r *Repository) Index(db libdb.Database, pool *Pool) error {
 	// xz sha256
 	if errAbort = WriteSha256sum(indexPathXz, indexPathXzSha256); errAbort != nil {
 		return errAbort
+	}
+
+	// Optionally write the supplemental files index
+	if files {
+		if errAbort = r.writeFilesIndex(db, pool, mapping); errAbort != nil {
+			return errAbort
+		}
 	}
 
 	for k, v := range mapping {

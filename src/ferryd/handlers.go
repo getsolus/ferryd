@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"runtime"
+	"strconv"
 
 	"github.com/julienschmidt/httprouter"
 	log "github.com/sirupsen/logrus"
@@ -170,10 +171,22 @@ func (s *Server) DeltaRepo(w http.ResponseWriter, r *http.Request, p httprouter.
 // IndexRepo will handle remote requests for repository indexing
 func (s *Server) IndexRepo(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
 	id := p.ByName("id")
+
+	files := false
+	if v := r.URL.Query().Get("files"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		files = b
+	}
+
 	log.WithFields(log.Fields{
-		"id": id,
+		"id":    id,
+		"files": files,
 	}).Info("Repository indexing requested")
-	s.jproc.PushJob(jobs.NewIndexRepoJob(id))
+	s.jproc.PushJob(jobs.NewIndexRepoJob(id, files))
 }
 
 // ImportPackages will bulk-import the packages in the request

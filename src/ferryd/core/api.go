@@ -196,12 +196,18 @@ func (m *Manager) AddPackages(repoID string, packages []string, anal bool) error
 
 // Index will cause the repository's index to be reconstructed
 func (m *Manager) Index(repoID string) error {
+	return m.IndexWithFiles(repoID, false)
+}
+
+// IndexWithFiles will cause the repository's index to be reconstructed,
+// optionally generating the supplemental files index as well.
+func (m *Manager) IndexWithFiles(repoID string, files bool) error {
 	repo, err := m.GetRepo(repoID)
 	if err != nil {
 		return err
 	}
 
-	return repo.Index(m.db, m.pool)
+	return repo.Index(m.db, m.pool, files)
 }
 
 // GetPackageNames will attempt to load all package names for the given

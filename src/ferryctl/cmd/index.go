@@ -25,6 +25,10 @@ import (
 	"github.com/getsolus/ferryd/src/libferry"
 )
 
+var (
+	indexFiles bool
+)
+
 var indexCmd = &cobra.Command{
 	Use:   "index [repoName]",
 	Short: "index the given repository",
@@ -33,6 +37,7 @@ var indexCmd = &cobra.Command{
 }
 
 func init() {
+	indexCmd.Flags().BoolVarP(&indexFiles, "files", "f", false, "Also generate the optional files index")
 	RootCmd.AddCommand(indexCmd)
 }
 
@@ -45,7 +50,7 @@ func index(cmd *cobra.Command, args []string) {
 	client := libferry.NewClient(socketPath)
 	defer client.Close()
 
-	if err := client.IndexRepo(args[0]); err != nil {
+	if err := client.IndexRepo(args[0], indexFiles); err != nil {
 		fmt.Fprintf(os.Stderr, "Error while indexing: %v\n", err)
 		return
 	}
